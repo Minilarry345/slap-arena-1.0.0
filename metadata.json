@@ -1,0 +1,6 @@
+{
+  "name": "SlapRoyale 3D",
+  "description": "Juego multijugador 3D con físicas donde 4 a 8 jugadores compiten por expulsar a sus rivales fuera de plataformas en Volcán, Ruinas, Nieve y Espacio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

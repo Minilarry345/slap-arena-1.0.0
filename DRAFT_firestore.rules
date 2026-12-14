@@ -1,0 +1,234 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPlayerCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    // Validation Blueprints
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'playerCode', 'slapCoins', 'ownedItems', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'playerCode', 'slapCoins', 'ownedItems', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidPlayerCode(data.playerCode)
+        && data.slapCoins is int && data.slapCoins >= 0 && data.slapCoins <= 10000000
+        && data.ownedItems is list && data.ownedItems.size() >= 1 && data.ownedItems.size() <= 100
+        && data.ownedItems[0] is string && data.ownedItems[0].size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'playerCode', 'username', 'usernameLower', 'photoData',
+          'equippedFrame', 'equippedSuit', 'equippedHat', 'equippedAccessory',
+          'winStreak', 'bestStreak', 'totalWins', 'totalKnockouts',
+          'isPublicProfile', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'playerCode', 'username', 'usernameLower', 'photoData',
+          'equippedFrame', 'equippedSuit', 'equippedHat', 'equippedAccessory',
+          'winStreak', 'bestStreak', 'totalWins', 'totalKnockouts',
+          'isPublicProfile', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidPlayerCode(data.playerCode)
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 24
+        && data.usernameLower is string && data.usernameLower.size() >= 2 && data.usernameLower.size() <= 24
+        && data.photoData is string && data.photoData.size() <= 65000
+        && data.equippedFrame is string && data.equippedFrame.size() >= 1 && data.equippedFrame.size() <= 40
+        && data.equippedSuit is string && data.equippedSuit.size() >= 1 && data.equippedSuit.size() <= 40
+        && data.equippedHat is string && data.equippedHat.size() >= 1 && data.equippedHat.size() <= 40
+        && data.equippedAccessory is string && data.equippedAccessory.size() >= 1 && data.equippedAccessory.size() <= 40
+        && data.winStreak is int && data.winStreak >= 0 && data.winStreak <= 10000
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000
+        && data.totalWins is int && data.totalWins >= 0 && data.totalWins <= 1000000
+        && data.totalKnockouts is int && data.totalKnockouts >= 0 && data.totalKnockouts <= 1000000
+        && data.isPublicProfile == true
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendLink(data) {
+      return data.keys().hasAll(['ownerUid', 'friendUid', 'playerCode', 'username', 'addedAt'])
+        && data.keys().hasOnly(['ownerUid', 'friendUid', 'playerCode', 'username', 'addedAt'])
+        && isValidId(data.ownerUid) && data.ownerUid == request.auth.uid
+        && isValidId(data.friendUid)
+        && isValidPlayerCode(data.playerCode)
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 24
+        && data.addedAt is timestamp;
+    }
+
+    function isValidPurchaseRecord(data) {
+      return data.keys().hasAll(['ownerUid', 'itemId', 'itemType', 'amountSC', 'priceUsd', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'itemId', 'itemType', 'amountSC', 'priceUsd', 'createdAt'])
+        && isValidId(data.ownerUid) && data.ownerUid == request.auth.uid
+        && data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 48
+        && data.itemType in ['coin_pack', 'cosmetic', 'frame']
+        && data.amountSC is int && data.amountSC >= -1000000 && data.amountSC <= 1000000
+        && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMatchRecord(data) {
+      return data.keys().hasAll(['ownerUid', 'mapId', 'mode', 'won', 'knockouts', 'streakAfter', 'rewardSC', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'mapId', 'mode', 'won', 'knockouts', 'streakAfter', 'rewardSC', 'createdAt'])
+        && isValidId(data.ownerUid) && data.ownerUid == request.auth.uid
+        && data.mapId in ['volcan', 'ruinas', 'nieve', 'espacio']
+        && data.mode in ['equipos', 'competitivo', 'infinito', 'practica']
+        && data.won is bool
+        && data.knockouts is int && data.knockouts >= 0 && data.knockouts <= 500
+        && data.streakAfter is int && data.streakAfter >= 0 && data.streakAfter <= 10000
+        && data.rewardSC is int && data.rewardSC >= 0 && data.rewardSC <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Private User Accounts (/users/{uid})
+    match /users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && isOwner(uid);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserPrivate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserPrivate(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().playerCode == existing().playerCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['slapCoins', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['slapCoins', 'ownedItems', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // Subcollection: Friends
+      match /friends/{friendUid} {
+        allow get: if isVerified() && isValidId(uid) && isValidId(friendUid) && isOwner(uid) && parentUserExists(uid);
+        allow list: if isVerified() && isValidId(uid) && isOwner(uid) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(uid)
+          && isValidId(friendUid)
+          && isOwner(uid)
+          && friendUid != uid
+          && isValidFriendLink(incoming())
+          && incoming().friendUid == friendUid
+          && incoming().addedAt == request.time
+          && parentUserExists(uid);
+
+        allow update: if false;
+
+        allow delete: if isVerified() && isValidId(uid) && isValidId(friendUid) && isOwner(uid) && parentUserExists(uid);
+      }
+
+      // Subcollection: Purchases
+      match /purchases/{purchaseId} {
+        allow get: if isVerified() && isValidId(uid) && isValidId(purchaseId) && isOwner(uid) && parentUserExists(uid);
+        allow list: if isVerified() && isValidId(uid) && isOwner(uid) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(uid)
+          && isValidId(purchaseId)
+          && isOwner(uid)
+          && isValidPurchaseRecord(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(uid);
+
+        allow update, delete: if false;
+      }
+
+      // Subcollection: Match Logs
+      match /matchLogs/{logId} {
+        allow get: if isVerified() && isValidId(uid) && isValidId(logId) && isOwner(uid) && parentUserExists(uid);
+        allow list: if isVerified() && isValidId(uid) && isOwner(uid) && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(uid)
+          && isValidId(logId)
+          && isOwner(uid)
+          && isValidMatchRecord(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(uid);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // 2. Public Searchable Player Profiles (Zero PII)
+    match /publicProfiles/{uid} {
+      allow get: if isVerified() && isValidId(uid);
+      allow list: if isVerified() && resource.data.isPublicProfile == true;
+
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidPublicProfile(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().playerCode == existing().playerCode
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Profile Info (username / avatar photo)
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'photoData', 'updatedAt']) ||
+          // Action: Equip Cosmetics / Frame
+          incoming().diff(existing()).affectedKeys().hasOnly(['equippedFrame', 'equippedSuit', 'equippedHat', 'equippedAccessory', 'updatedAt']) ||
+          // Action: Record Match Result & Win Streak
+          incoming().diff(existing()).affectedKeys().hasOnly(['winStreak', 'bestStreak', 'totalWins', 'totalKnockouts', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+  }
+}
