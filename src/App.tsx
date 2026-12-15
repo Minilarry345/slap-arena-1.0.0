@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   auth,
@@ -18,6 +19,17 @@ import {
   type PublicProfileData,
   type UserPrivateData,
 } from './services/firebase';
+import {
+  loadOfflineState,
+  offlineClaimChallenge,
+  offlineEquipLoadout,
+  offlinePurchaseCoinPack,
+  offlinePurchaseCosmetic,
+  offlineRecordMatch,
+  offlineUpdateProfile,
+  type OfflineState,
+} from './services/localPersistence';
+import { LocalMatchEngine } from './engine/localMatchEngine';
 import { soundEngine } from './engine/soundEffects';
 import {
   CHALLENGE_CATALOG,
@@ -53,21 +65,36 @@ const DEFAULT_LOADOUT: PlayerLoadout = {
   frame: 'frame_none',
 };
 
+const IS_STANDALONE_HTML =
+  typeof window !== 'undefined' && window.location.protocol === 'file:';
+
 export default function App() {
   const [navTab, setNavTab] = useState<NavTab>('arena');
 
-  // Firebase Auth & Profile state
-  const [authReady, setAuthReady] = useState(false);
+  // Firebase Auth & Profile state (plus offline standalone HTML fallback)
+  const [authReady, setAuthReady] = useState(IS_STANDALONE_HTML);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [privateData, setPrivateData] = useState<UserPrivateData | null>(null);
-  const [publicProfile, setPublicProfile] = useState<PublicProfileData | null>(null);
+  const [offlineState, setOfflineState] = useState<OfflineState | null>(() =>
+    IS_STANDALONE_HTML ? loadOfflineState() : null
+  );
+  const [privateData, setPrivateData] = useState<UserPrivateData | null>(
+    () => offlineState?.privateData ?? null
+  );
+  const [publicProfile, setPublicProfile] = useState<PublicProfileData | null>(
+    () => offlineState?.publicProfile ?? null
+  );
   const [guestId] = useState(
     () => `guest_${Math.random().toString(36).slice(2, 8)}`
   );
   const [guestLoadout, setGuestLoadout] = useState<PlayerLoadout>(DEFAULT_LOADOUT);
 
-  // WebSocket & Room state
+  // WebSocket & Local Engine fallback state
   const wsRef = useRef<WebSocket | null>(null);
+  const localEngineRef = useRef<LocalMatchEngine | null>(null);
+  const [useLocalEngine, setUseLocalEngine] = useState(IS_STANDALONE_HTML);
+  const useLocalEngineRef = useRef(IS_STANDALONE_HTML);
+  useLocalEngineRef.current = useLocalEngine;
+
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [matchSnapshot, setMatchSnapshot] = useState<MatchStateSnapshot | null>(null);
@@ -76,12 +103,19 @@ export default function App() {
   const [lastRewardSC, setLastRewardSC] = useState<number | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
-  const [matchLogs, setMatchLogs] = useState<MatchLogEntry[]>([]);
-  const [claimedChallenges, setClaimedChallenges] = useState<string[]>([]);
+  const [matchLogs, setMatchLogs] = useState<MatchLogEntry[]>(
+    () => offlineState?.matchLogs ?? []
+  );
+  const [claimedChallenges, setClaimedChallenges] = useState<string[]>(
+    () => offlineState?.claimedChallenges ?? []
+  );
   const [claimingChallengeId, setClaimingChallengeId] = useState<string | null>(null);
   const recordedMatchesRef = useRef<Set<string>>(new Set());
 
-  const localPlayerId = firebaseUser?.uid || guestId;
+  const usingOfflineAccount = !firebaseUser && Boolean(offlineState);
+  const isAccountActive = Boolean(firebaseUser) || usingOfflineAccount;
+  const localPlayerId = firebaseUser?.uid || offlineState?.publicProfile.uid || guestId;
+
   const activeLoadout: PlayerLoadout = publicProfile
     ? {
         suit: publicProfile.equippedSuit,
@@ -99,8 +133,33 @@ export default function App() {
     new Set([...freeItemIds, ...(privateData?.ownedItems ?? [])])
   );
 
-  // Startup Firestore check & Auth listener
+  // Initialize LocalMatchEngine for offline / standalone HTML play
   useEffect(() => {
+    const engine = new LocalMatchEngine({
+      onMatchState: (snap) => {
+        snapshotRef.current = snap;
+        setMatchSnapshot(snap);
+        setRoomError(null);
+      },
+      onChatMessage: (msg) => {
+        setChatMessages((prev) =>
+          prev.some((m) => m.id === msg.id) ? prev : [...prev, msg].slice(-120)
+        );
+      },
+      onChatError: (err) => setChatError(err),
+      onRoomError: (err) => setRoomError(err),
+    });
+    localEngineRef.current = engine;
+    return () => {
+      engine.leaveRoom();
+    };
+  }, []);
+
+  // Startup Firestore check & Auth listener (skipped on file:// standalone HTML)
+  useEffect(() => {
+    if (IS_STANDALONE_HTML) {
+      return;
+    }
     testFirestoreConnection();
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -111,6 +170,7 @@ export default function App() {
             loadMatchLogs(user.uid),
             loadClaimedChallenges(user.uid),
           ]);
+          setOfflineState(null);
           setPrivateData(priv);
           setPublicProfile(pub);
           setMatchLogs(logs);
@@ -129,15 +189,40 @@ export default function App() {
     return unsub;
   }, []);
 
-  // WebSocket real-time connection with auto-reconnect
+  // WebSocket real-time connection with fallback to LocalMatchEngine when standalone/offline
   useEffect(() => {
+    if (IS_STANDALONE_HTML) {
+      setUseLocalEngine(true);
+      return;
+    }
+
     let closedByCleanup = false;
     let reconnectTimer = 0;
+    let hasConnectedOnce = false;
 
     function connect() {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      } catch {
+        setUseLocalEngine(true);
+        if (!firebaseUser) {
+          const local = loadOfflineState();
+          setOfflineState(local);
+          setPrivateData(local.privateData);
+          setPublicProfile(local.publicProfile);
+          setMatchLogs(local.matchLogs);
+          setClaimedChallenges(local.claimedChallenges);
+        }
+        return;
+      }
       wsRef.current = ws;
+
+      ws.onopen = () => {
+        hasConnectedOnce = true;
+        setUseLocalEngine(false);
+      };
 
       ws.onmessage = (event) => {
         try {
@@ -186,9 +271,21 @@ export default function App() {
       };
 
       ws.onclose = () => {
-        if (!closedByCleanup) {
-          reconnectTimer = window.setTimeout(connect, 1500);
+        if (closedByCleanup) return;
+        if (!hasConnectedOnce) {
+          // Static HTML host without WebSocket server: activate local engine & local persistence
+          setUseLocalEngine(true);
+          if (!auth.currentUser) {
+            const local = loadOfflineState();
+            setOfflineState(local);
+            setPrivateData(local.privateData);
+            setPublicProfile(local.publicProfile);
+            setMatchLogs(local.matchLogs);
+            setClaimedChallenges(local.claimedChallenges);
+          }
+          return;
         }
+        reconnectTimer = window.setTimeout(connect, 1500);
       };
     }
 
@@ -205,6 +302,8 @@ export default function App() {
   profileRef.current = publicProfile;
   const coinsRef = useRef(activeCoins);
   coinsRef.current = activeCoins;
+  const offlineRef = useRef(offlineState);
+  offlineRef.current = offlineState;
 
   useEffect(() => {
     if (!matchSnapshot) return;
@@ -259,12 +358,48 @@ export default function App() {
           loadMatchLogs(firebaseUser.uid).then(setMatchLogs).catch(() => {});
         })
         .catch((err) => console.error('Failed to record match result:', err));
+    } else if (offlineRef.current) {
+      const { nextState, rewardSC } = offlineRecordMatch(offlineRef.current, {
+        mapId: matchSnapshot.mapId,
+        mode: matchSnapshot.mode,
+        won,
+        knockouts: localActor.knockouts,
+      });
+      setOfflineState(nextState);
+      setPrivateData(nextState.privateData);
+      setPublicProfile(nextState.publicProfile);
+      setMatchLogs(nextState.matchLogs);
+      setLastRewardSC(rewardSC);
     }
   }, [matchSnapshot, firebaseUser, localPlayerId]);
 
   const sendWs = useCallback((type: string, payload?: unknown) => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type, payload }));
+    const wsReady = wsRef.current && wsRef.current.readyState === WebSocket.OPEN;
+    if (!useLocalEngineRef.current && wsReady) {
+      wsRef.current!.send(JSON.stringify({ type, payload }));
+      return;
+    }
+
+    const engine = localEngineRef.current;
+    if (!engine) return;
+    const p = (payload || {}) as any;
+
+    if (type === 'room:create') {
+      engine.createRoom(p);
+    } else if (type === 'room:join') {
+      setRoomError('En modo HTML sin conexión crea tu propia partida con Bots IA.');
+    } else if (type === 'room:start') {
+      engine.startMatch();
+    } else if (type === 'room:switch_team') {
+      engine.switchTeam();
+    } else if (type === 'player:input') {
+      engine.sendInput(p);
+    } else if (type === 'sticker:send') {
+      engine.sendSticker(String(p.stickerId || ''));
+    } else if (type === 'chat:send') {
+      engine.sendChat(p);
+    } else if (type === 'room:leave') {
+      engine.leaveRoom();
     }
   }, []);
 
@@ -350,31 +485,42 @@ export default function App() {
     if (
       snap &&
       snap.mode === 'practica' &&
-      firebaseUser &&
-      profileRef.current &&
       !recordedMatchesRef.current.has(snap.roomId)
     ) {
       const localActor = snap.actors.find((a) => a.id === localPlayerId);
       if (localActor && localActor.knockouts > 0) {
         recordedMatchesRef.current.add(snap.roomId);
-        recordMatchResult(firebaseUser.uid, {
-          mapId: snap.mapId,
-          mode: 'practica',
-          won: false,
-          knockouts: localActor.knockouts,
-          currentProfile: profileRef.current,
-          currentCoins: coinsRef.current,
-        })
-          .then((res) => {
-            setPublicProfile((prev) =>
-              prev ? { ...prev, totalKnockouts: res.totalKnockouts } : prev
-            );
-            setPrivateData((prev) =>
-              prev ? { ...prev, slapCoins: res.slapCoins } : prev
-            );
-            loadMatchLogs(firebaseUser.uid).then(setMatchLogs).catch(() => {});
+        if (firebaseUser && profileRef.current) {
+          recordMatchResult(firebaseUser.uid, {
+            mapId: snap.mapId,
+            mode: 'practica',
+            won: false,
+            knockouts: localActor.knockouts,
+            currentProfile: profileRef.current,
+            currentCoins: coinsRef.current,
           })
-          .catch(() => {});
+            .then((res) => {
+              setPublicProfile((prev) =>
+                prev ? { ...prev, totalKnockouts: res.totalKnockouts } : prev
+              );
+              setPrivateData((prev) =>
+                prev ? { ...prev, slapCoins: res.slapCoins } : prev
+              );
+              loadMatchLogs(firebaseUser.uid).then(setMatchLogs).catch(() => {});
+            })
+            .catch(() => {});
+        } else if (offlineRef.current) {
+          const { nextState } = offlineRecordMatch(offlineRef.current, {
+            mapId: snap.mapId,
+            mode: 'practica',
+            won: false,
+            knockouts: localActor.knockouts,
+          });
+          setOfflineState(nextState);
+          setPrivateData(nextState.privateData);
+          setPublicProfile(nextState.publicProfile);
+          setMatchLogs(nextState.matchLogs);
+        }
       }
     }
     sendWs('room:leave');
@@ -385,12 +531,23 @@ export default function App() {
   }, [sendWs, firebaseUser, localPlayerId]);
 
   const handleSignIn = useCallback(async () => {
+    if (IS_STANDALONE_HTML || useLocalEngineRef.current) {
+      const local = loadOfflineState();
+      setOfflineState(local);
+      setPrivateData(local.privateData);
+      setPublicProfile(local.publicProfile);
+      setMatchLogs(local.matchLogs);
+      setClaimedChallenges(local.claimedChallenges);
+      return;
+    }
     await signInWithGoogle();
   }, []);
 
   const handleSignOut = useCallback(async () => {
-    await signOutAccount();
-  }, []);
+    if (firebaseUser) {
+      await signOutAccount();
+    }
+  }, [firebaseUser]);
 
   const handleEquipItem = useCallback(
     async (item: CosmeticItem) => {
@@ -414,82 +571,120 @@ export default function App() {
               }
             : prev
         );
+      } else if (offlineState) {
+        const nextOffline = offlineEquipLoadout(offlineState, next);
+        setOfflineState(nextOffline);
+        setPublicProfile(nextOffline.publicProfile);
       } else {
         setGuestLoadout(next);
       }
     },
-    [activeLoadout, firebaseUser, publicProfile]
+    [activeLoadout, firebaseUser, publicProfile, offlineState]
   );
 
   const handleBuyCosmetic = useCallback(
     async (item: CosmeticItem) => {
-      if (!firebaseUser || !privateData) return;
-      const { newCoins, newOwned } = await purchaseCosmetic(
-        firebaseUser.uid,
-        item,
-        privateData.slapCoins,
-        privateData.ownedItems
-      );
-      soundEngine.playCoin();
-      setPrivateData((prev) =>
-        prev ? { ...prev, slapCoins: newCoins, ownedItems: newOwned } : prev
-      );
-      if (item.category !== 'sticker') {
-        await handleEquipItem(item);
+      if (firebaseUser && privateData) {
+        const { newCoins, newOwned } = await purchaseCosmetic(
+          firebaseUser.uid,
+          item,
+          privateData.slapCoins,
+          privateData.ownedItems
+        );
+        soundEngine.playCoin();
+        setPrivateData((prev) =>
+          prev ? { ...prev, slapCoins: newCoins, ownedItems: newOwned } : prev
+        );
+        if (item.category !== 'sticker') {
+          await handleEquipItem(item);
+        }
+      } else if (offlineState) {
+        const { nextState } = offlinePurchaseCosmetic(offlineState, item);
+        soundEngine.playCoin();
+        setOfflineState(nextState);
+        setPrivateData(nextState.privateData);
+        if (item.category !== 'sticker') {
+          const nextLoadout = { ...activeLoadout };
+          if (item.category === 'suit') nextLoadout.suit = item.id;
+          else if (item.category === 'hat') nextLoadout.hat = item.id;
+          else if (item.category === 'accessory') nextLoadout.accessory = item.id;
+          else if (item.category === 'frame') nextLoadout.frame = item.id;
+          const equippedState = offlineEquipLoadout(nextState, nextLoadout);
+          setOfflineState(equippedState);
+          setPublicProfile(equippedState.publicProfile);
+        }
       }
     },
-    [firebaseUser, privateData, handleEquipItem]
+    [firebaseUser, privateData, offlineState, activeLoadout, handleEquipItem]
   );
 
   const handleClaimChallenge = useCallback(
     async (challenge: ChallengeDefinition) => {
-      if (!firebaseUser || !privateData) return;
       if (claimedChallenges.includes(challenge.id)) return;
-      setClaimingChallengeId(challenge.id);
-      try {
-        const newCoins = await claimChallengeReward(
-          firebaseUser.uid,
-          challenge,
-          privateData.slapCoins
-        );
+      if (firebaseUser && privateData) {
+        setClaimingChallengeId(challenge.id);
+        try {
+          const newCoins = await claimChallengeReward(
+            firebaseUser.uid,
+            challenge,
+            privateData.slapCoins
+          );
+          soundEngine.playCoin();
+          setPrivateData((prev) => (prev ? { ...prev, slapCoins: newCoins } : prev));
+          setClaimedChallenges((prev) =>
+            prev.includes(challenge.id) ? prev : [...prev, challenge.id]
+          );
+        } finally {
+          setClaimingChallengeId(null);
+        }
+      } else if (offlineState) {
+        const { nextState } = offlineClaimChallenge(offlineState, challenge);
         soundEngine.playCoin();
-        setPrivateData((prev) => (prev ? { ...prev, slapCoins: newCoins } : prev));
-        setClaimedChallenges((prev) =>
-          prev.includes(challenge.id) ? prev : [...prev, challenge.id]
-        );
-      } finally {
-        setClaimingChallengeId(null);
+        setOfflineState(nextState);
+        setPrivateData(nextState.privateData);
+        setClaimedChallenges(nextState.claimedChallenges);
       }
     },
-    [firebaseUser, privateData, claimedChallenges]
+    [firebaseUser, privateData, offlineState, claimedChallenges]
   );
 
   const handleBuyCoinPack = useCallback(
     async (pack: SlapCoinPack) => {
-      if (!firebaseUser || !privateData) return;
-      const newCoins = await purchaseCoinPack(firebaseUser.uid, pack, privateData.slapCoins);
-      soundEngine.playCoin();
-      setPrivateData((prev) => (prev ? { ...prev, slapCoins: newCoins } : prev));
+      if (firebaseUser && privateData) {
+        const newCoins = await purchaseCoinPack(firebaseUser.uid, pack, privateData.slapCoins);
+        soundEngine.playCoin();
+        setPrivateData((prev) => (prev ? { ...prev, slapCoins: newCoins } : prev));
+      } else if (offlineState) {
+        const { nextState } = offlinePurchaseCoinPack(offlineState, pack);
+        soundEngine.playCoin();
+        setOfflineState(nextState);
+        setPrivateData(nextState.privateData);
+      }
     },
-    [firebaseUser, privateData]
+    [firebaseUser, privateData, offlineState]
   );
 
   const handleSaveProfile = useCallback(
     async (username: string, photoData: string) => {
-      if (!firebaseUser) return;
-      await updateProfileInfo(firebaseUser.uid, username, photoData);
-      setPublicProfile((prev) =>
-        prev
-          ? {
-              ...prev,
-              username: username.trim().slice(0, 24),
-              usernameLower: username.trim().toLowerCase().slice(0, 24),
-              photoData,
-            }
-          : prev
-      );
+      if (firebaseUser) {
+        await updateProfileInfo(firebaseUser.uid, username, photoData);
+        setPublicProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                username: username.trim().slice(0, 24),
+                usernameLower: username.trim().toLowerCase().slice(0, 24),
+                photoData,
+              }
+            : prev
+        );
+      } else if (offlineState) {
+        const nextState = offlineUpdateProfile(offlineState, username, photoData);
+        setOfflineState(nextState);
+        setPublicProfile(nextState.publicProfile);
+      }
     },
-    [firebaseUser]
+    [firebaseUser, offlineState]
   );
 
   return (
@@ -547,9 +742,20 @@ export default function App() {
               })}
             </nav>
 
-            {/* Zone 3: 1 primary action */}
-            <div className="shrink-0">
-              {firebaseUser && publicProfile ? (
+            {/* Zone 3: Primary action + standalone HTML download */}
+            <div className="shrink-0 flex items-center gap-2.5">
+              {!IS_STANDALONE_HTML && !useLocalEngine && (
+                <a
+                  href="/api/download-html"
+                  download="SlapRoyale-3D.html"
+                  title="Descargar el juego completo en un único archivo HTML"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 text-amber-400" />
+                  <span>HTML</span>
+                </a>
+              )}
+              {isAccountActive && publicProfile ? (
                 <button
                   onClick={() => setNavTab('amigos')}
                   className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
@@ -630,7 +836,7 @@ export default function App() {
             <PracticeView onLaunchPractice={handleLaunchPractice} />
           ) : navTab === 'desafios' ? (
             <ChallengesView
-              isAuthenticated={Boolean(firebaseUser)}
+              isAuthenticated={isAccountActive}
               slapCoins={activeCoins}
               profile={publicProfile}
               matchLogs={matchLogs}
@@ -652,7 +858,7 @@ export default function App() {
             />
           ) : navTab === 'tienda' ? (
             <ShopView
-              isAuthenticated={Boolean(firebaseUser)}
+              isAuthenticated={isAccountActive}
               slapCoins={activeCoins}
               ownedItems={activeOwned}
               loadout={activeLoadout}
@@ -664,7 +870,7 @@ export default function App() {
             />
           ) : (
             <SocialProfileView
-              isAuthenticated={Boolean(firebaseUser)}
+              isAuthenticated={isAccountActive}
               profile={publicProfile}
               slapCoins={activeCoins}
               onSignIn={handleSignIn}

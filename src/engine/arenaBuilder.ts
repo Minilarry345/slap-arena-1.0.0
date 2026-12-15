@@ -27,11 +27,11 @@ function createSkyDomeTexture(mapId: MapId): THREE.CanvasTexture {
     grad.addColorStop(0.82, '#2D5A3E');
     grad.addColorStop(1.0, '#081810');
   } else if (mapId === 'nieve') {
-    grad.addColorStop(0.0, '#0F172A');
-    grad.addColorStop(0.28, '#1E3A8A');
-    grad.addColorStop(0.54, '#38BDF8');
-    grad.addColorStop(0.76, '#BAE6FD');
-    grad.addColorStop(1.0, '#E2E8F0');
+    grad.addColorStop(0.0, '#050914');
+    grad.addColorStop(0.32, '#0D1E38');
+    grad.addColorStop(0.58, '#17345A');
+    grad.addColorStop(0.80, '#1F4670');
+    grad.addColorStop(1.0, '#11243B');
   } else {
     grad.addColorStop(0.0, '#010208');
     grad.addColorStop(0.40, '#090D28');
@@ -265,32 +265,32 @@ function createPlatformTextures(mapId: MapId, maxAnisotropy: number): PlatformTe
     rCtx.stroke();
   } else if (mapId === 'nieve') {
     const iceGrad = ctx.createRadialGradient(half, half, 80, half, half, half);
-    iceGrad.addColorStop(0, '#F0F9FF');
-    iceGrad.addColorStop(0.65, '#BAE6FD');
-    iceGrad.addColorStop(1, '#7DD3FC');
+    iceGrad.addColorStop(0, '#4E7C9E');
+    iceGrad.addColorStop(0.62, '#345B7A');
+    iceGrad.addColorStop(1, '#1E3C57');
     ctx.fillStyle = iceGrad;
     ctx.fillRect(0, 0, size, size);
 
     bCtx.fillStyle = '#888888';
     bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#2E2E2E';
+    rCtx.fillStyle = '#9A9A9A';
     rCtx.fillRect(0, 0, size, size);
 
     for (let i = 0; i < 95; i++) {
       const x = rand() * size;
       const y = rand() * size;
       const r = 40 + rand() * 115;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.fillStyle = rand() > 0.45 ? 'rgba(186, 230, 253, 0.14)' : 'rgba(15, 23, 42, 0.22)';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
 
-      bCtx.fillStyle = 'rgba(195, 195, 195, 0.28)';
+      bCtx.fillStyle = 'rgba(180, 180, 180, 0.25)';
       bCtx.beginPath();
       bCtx.arc(x, y, r, 0, Math.PI * 2);
       bCtx.fill();
 
-      rCtx.fillStyle = 'rgba(225, 225, 225, 0.45)';
+      rCtx.fillStyle = 'rgba(210, 210, 210, 0.42)';
       rCtx.beginPath();
       rCtx.arc(x, y, r, 0, Math.PI * 2);
       rCtx.fill();
@@ -311,16 +311,16 @@ function createPlatformTextures(mapId: MapId, maxAnisotropy: number): PlatformTe
         ctx.lineTo(cx, cy);
         bCtx.lineTo(cx, cy);
       }
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.42)';
+      ctx.lineWidth = 4;
       ctx.stroke();
       bCtx.strokeStyle = '#282828';
       bCtx.lineWidth = 7;
       bCtx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(14, 165, 233, 0.7)';
-    ctx.lineWidth = 12;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
+    ctx.lineWidth = 14;
     ctx.beginPath();
     ctx.arc(half, half, 870, 0, Math.PI * 2);
     ctx.stroke();
@@ -437,12 +437,12 @@ export function buildArenaEnvironment(
       : mapId === 'ruinas'
         ? 0x14261c
         : mapId === 'nieve'
-          ? 0x93c5fd
+          ? 0x162d4c
           : 0x050711;
 
   scene.background = new THREE.Color(skyHex);
-  scene.fog = new THREE.FogExp2(skyHex, mapId === 'espacio' ? 0.0038 : 0.0082);
-  scene.environmentIntensity = 0.88;
+  scene.fog = new THREE.FogExp2(skyHex, mapId === 'espacio' ? 0.0038 : mapId === 'nieve' ? 0.0068 : 0.0082);
+  scene.environmentIntensity = mapId === 'nieve' ? 0.36 : 0.88;
 
   // Atmospheric gradient sky dome
   const skyDomeGeo = new THREE.SphereGeometry(230, 32, 20);
@@ -459,15 +459,15 @@ export function buildArenaEnvironment(
 
   // Cinematic 3-point + bounce lighting rig (1 shadow caster)
   const hemi = new THREE.HemisphereLight(
-    mapId === 'volcan' ? 0xffb38a : mapId === 'nieve' ? 0xe0f2fe : 0xdbeafe,
-    mapId === 'volcan' ? 0x7c2d12 : mapId === 'ruinas' ? 0x14532d : 0x1e293b,
-    mapId === 'nieve' ? 0.72 : 0.58
+    mapId === 'volcan' ? 0xffb38a : mapId === 'nieve' ? 0x7dd3fc : 0xdbeafe,
+    mapId === 'volcan' ? 0x7c2d12 : mapId === 'ruinas' ? 0x14532d : mapId === 'nieve' ? 0x0f172a : 0x1e293b,
+    mapId === 'nieve' ? 0.32 : 0.58
   );
   group.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(
-    mapId === 'volcan' ? 0xffedd5 : mapId === 'espacio' ? 0xe0e7ff : 0xfffbeb,
-    mapId === 'volcan' ? 1.78 : 1.58
+    mapId === 'volcan' ? 0xffedd5 : mapId === 'espacio' ? 0xe0e7ff : mapId === 'nieve' ? 0xdbeafe : 0xfffbeb,
+    mapId === 'volcan' ? 1.78 : mapId === 'nieve' ? 0.76 : 1.58
   );
   keyLight.position.set(16, 30, 18);
   keyLight.castShadow = true;
@@ -487,14 +487,14 @@ export function buildArenaEnvironment(
 
   const rimLight = new THREE.DirectionalLight(
     mapId === 'volcan' ? 0xf97316 : mapId === 'espacio' ? 0xa855f7 : 0x38bdf8,
-    0.76
+    mapId === 'nieve' ? 0.38 : 0.76
   );
   rimLight.position.set(-18, 13, -16);
   group.add(rimLight);
 
   const bounceLight = new THREE.DirectionalLight(
     mapId === 'volcan' ? 0xea580c : mapId === 'ruinas' ? 0x22c55e : 0x60a5fa,
-    0.28
+    mapId === 'nieve' ? 0.14 : 0.28
   );
   bounceLight.position.set(0, -14, 6);
   group.add(bounceLight);
@@ -517,12 +517,12 @@ export function buildArenaEnvironment(
   const platformMat = new THREE.MeshPhysicalMaterial({
     map: texSet.map,
     bumpMap: texSet.bumpMap,
-    bumpScale: mapId === 'nieve' ? 0.045 : 0.095,
+    bumpScale: mapId === 'nieve' ? 0.055 : 0.095,
     roughnessMap: texSet.roughnessMap,
-    roughness: mapId === 'nieve' ? 0.3 : mapId === 'espacio' ? 0.42 : 0.82,
+    roughness: mapId === 'nieve' ? 0.58 : mapId === 'espacio' ? 0.42 : 0.82,
     metalness: mapId === 'espacio' ? 0.68 : 0.12,
-    clearcoat: mapId === 'nieve' ? 0.65 : mapId === 'espacio' ? 0.3 : 0,
-    clearcoatRoughness: 0.18,
+    clearcoat: mapId === 'nieve' ? 0.18 : mapId === 'espacio' ? 0.3 : 0,
+    clearcoatRoughness: mapId === 'nieve' ? 0.38 : 0.18,
   });
   disposables.push(platformMat);
 
@@ -556,11 +556,11 @@ export function buildArenaEnvironment(
     roughness: 0.26,
     metalness: 0.58,
     emissive: cfg.accentColor,
-    emissiveIntensity: 1.05,
+    emissiveIntensity: mapId === 'nieve' ? 0.72 : 1.05,
   });
   disposables.push(trimGeo, trimMat);
   const trimMesh = new THREE.Mesh(trimGeo, trimMat);
-  trimMesh.position.y = -0.14;
+  trimMesh.position.y = -0.16;
   group.add(trimMesh);
 
   // Outer Anchor Beacon Pylons framing every arena
@@ -569,14 +569,14 @@ export function buildArenaEnvironment(
   const pylonCoreGeo = new THREE.OctahedronGeometry(0.48, 0);
   const pylonRingGeo = new THREE.TorusGeometry(0.7, 0.08, 8, 24);
   const pylonBodyMat = new THREE.MeshStandardMaterial({
-    color: mapId === 'nieve' ? '#94A3B8' : '#1E293B',
+    color: mapId === 'nieve' ? '#334155' : '#1E293B',
     roughness: 0.45,
     metalness: 0.72,
   });
   const pylonGlowMat = new THREE.MeshStandardMaterial({
     color: cfg.accentColor,
     emissive: cfg.accentColor,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: mapId === 'nieve' ? 0.95 : 1.5,
     roughness: 0.2,
   });
   disposables.push(pylonBodyGeo, pylonCoreGeo, pylonRingGeo, pylonBodyMat, pylonGlowMat);
@@ -625,11 +625,11 @@ export function buildArenaEnvironment(
   const obsMat =
     mapId === 'nieve'
       ? new THREE.MeshPhysicalMaterial({
-          color: '#7DD3FC',
-          roughness: 0.1,
-          metalness: 0.06,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.08,
+          color: '#2B7A9E',
+          roughness: 0.28,
+          metalness: 0.08,
+          clearcoat: 0.32,
+          clearcoatRoughness: 0.25,
         })
       : new THREE.MeshPhysicalMaterial({
           color: mapId === 'volcan' ? '#292524' : mapId === 'ruinas' ? '#78716C' : '#475569',
@@ -643,7 +643,7 @@ export function buildArenaEnvironment(
     roughness: 0.25,
     metalness: 0.55,
     emissive: cfg.accentColor,
-    emissiveIntensity: 1.35,
+    emissiveIntensity: mapId === 'nieve' ? 0.85 : 1.35,
   });
   disposables.push(obsMat, capMat);
 
@@ -853,10 +853,10 @@ export function buildArenaEnvironment(
   } else if (mapId === 'nieve') {
     const seaGeo = new THREE.CircleGeometry(150, 48);
     const seaMat = new THREE.MeshPhysicalMaterial({
-      color: '#CBD5E1',
-      roughness: 0.35,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.15,
+      color: '#1A3049',
+      roughness: 0.65,
+      clearcoat: 0.2,
+      clearcoatRoughness: 0.35,
     });
     const sea = new THREE.Mesh(seaGeo, seaMat);
     sea.rotation.x = -Math.PI / 2;
@@ -865,7 +865,7 @@ export function buildArenaEnvironment(
     group.add(sea);
 
     const peakGeo = new THREE.ConeGeometry(10, 28, 6);
-    const peakMat = new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.65 });
+    const peakMat = new THREE.MeshStandardMaterial({ color: '#4B647E', roughness: 0.82 });
     const peaks = new THREE.InstancedMesh(peakGeo, peakMat, 24);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < 24; i++) {
@@ -905,8 +905,8 @@ export function buildArenaEnvironment(
           float wave = sin(vUv.x * 18.0 + uTime * 0.9) * 0.5 + 0.5;
           float band = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.2, vUv.y);
           float shimmer = 0.6 + 0.4 * sin(vUv.x * 38.0 - uTime * 1.4);
-          vec3 col = mix(vec3(0.05, 0.95, 0.65), vec3(0.35, 0.55, 1.25), wave);
-          gl_FragColor = vec4(col * shimmer, band * 0.42);
+          vec3 col = mix(vec3(0.05, 0.85, 0.6), vec3(0.25, 0.48, 1.05), wave);
+          gl_FragColor = vec4(col * shimmer, band * 0.38);
         }
       `,
       transparent: true,
@@ -921,7 +921,7 @@ export function buildArenaEnvironment(
     group.add(aurora);
 
     // Falling Snowflakes
-    const count = 260;
+    const count = 220;
     const pos = new Float32Array(count * 3);
     const speeds = new Float32Array(count);
     for (let i = 0; i < count; i++) {
@@ -934,10 +934,10 @@ export function buildArenaEnvironment(
     const pAttr = new THREE.BufferAttribute(pos, 3);
     pGeo.setAttribute('position', pAttr);
     const pMat = new THREE.PointsMaterial({
-      color: '#FFFFFF',
-      size: 0.24,
+      color: '#BAE6FD',
+      size: 0.18,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.55,
       depthWrite: false,
     });
     const snow = new THREE.Points(pGeo, pMat);
@@ -1008,8 +1008,11 @@ export function buildArenaEnvironment(
         varying vec3 vNormal;
         varying vec3 vViewPos;
         void main() {
-          float fresnel = pow(1.0 - max(0.0, dot(normalize(vViewPos), vNormal)), 3.2);
-          gl_FragColor = vec4(0.35, 0.72, 1.4, fresnel * 0.65);
+          vec3 n = normalize(vNormal);
+          vec3 v = normalize(vViewPos);
+          float rim = clamp(1.0 - max(0.0, dot(v, n)), 0.0, 1.0);
+          float fresnel = pow(max(rim, 0.0001), 3.2);
+          gl_FragColor = vec4(0.35, 0.72, 1.0, fresnel * 0.58);
         }
       `,
       transparent: true,
@@ -1026,6 +1029,7 @@ export function buildArenaEnvironment(
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.55,
+      depthWrite: false,
     });
     const pRing = new THREE.Mesh(pRingGeo, pRingMat);
     pRing.rotation.x = Math.PI * 0.42;

@@ -161,7 +161,7 @@ export function Arena3DCanvas({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
+    renderer.toneMappingExposure = mapId === 'nieve' ? 0.82 : 0.94;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -180,7 +180,7 @@ export function Arena3DCanvas({
     const camera = new THREE.PerspectiveCamera(
       55,
       (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
-      0.1,
+      0.3,
       420
     );
     camera.position.set(0, 14, 21);
@@ -210,7 +210,12 @@ export function Arena3DCanvas({
       composer.setPixelRatio(pr);
       composer.setSize(w0, h0);
       composer.addPass(new RenderPass(scene, camera));
-      bloomPass = new UnrealBloomPass(new THREE.Vector2(w0 / 2, h0 / 2), 0.22, 0.36, 0.96);
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(w0 / 2, h0 / 2),
+        mapId === 'nieve' ? 0.08 : 0.22,
+        0.34,
+        mapId === 'nieve' ? 0.99 : 0.96
+      );
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
     }
